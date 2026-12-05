@@ -358,7 +358,6 @@ if (removeRom) {
         setStatus("No ROM loaded.");
     });
 }
-
 /* =========================================================
    SCRATCH PROJECT GENERATOR
    ========================================================= */
@@ -1128,7 +1127,6 @@ function buildScratchProject(analysis, romBytes) {
         _diagnosticSVG: svg
     };
 }
-
 /* =========================================================
    STAGE COSTUME
    ========================================================= */
@@ -1211,6 +1209,40 @@ async function buildSB3() {
 
         currentAnalysis = analyzeGenesisROM(romBytes);
         printAnalysis(currentAnalysis);
+
+        // Print the actual 68000 instruction words around the reset vector.
+        // This runs in the browser console before the Scratch project is built.
+        console.group("Genesis2SB3 — ROM diagnostic near reset vector");
+
+        var resetPC = currentAnalysis.resetVector;
+        console.log("Reset PC:", resetPC);
+        console.log("Reset PC hex:", hex(resetPC, 8));
+
+        if (resetPC === null || resetPC < 0 || resetPC >= romBytes.length) {
+            console.error("Reset vector is outside the uploaded ROM.");
+        } else {
+            var diagnosticStart = Math.max(0, resetPC - 16);
+            var diagnosticEnd = Math.min(romBytes.length, resetPC + 32);
+
+            for (var offset = diagnosticStart; offset < diagnosticEnd; offset += 2) {
+                var highByte = romBytes[offset];
+                var lowByte = offset + 1 < romBytes.length
+                    ? romBytes[offset + 1]
+                    : 0;
+                var instructionWord = (highByte << 8) | lowByte;
+
+                console.log(
+                    hex(offset, 8),
+                    "bytes:",
+                    hex(highByte, 2),
+                    hex(lowByte, 2),
+                    "word:",
+                    hex(instructionWord, 4)
+                );
+            }
+        }
+
+        console.groupEnd();
 
         if (romStatus) {
             romStatus.textContent =
