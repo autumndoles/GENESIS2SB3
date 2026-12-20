@@ -1,20 +1,20 @@
 console.log("THE ONE PIECE IS REAL!!!-Whitebeard (Loaded)");
-console.log("Genesis2SB3 v1.1 — 68000 instruction decoder prototype");
+console.log("Genesis2SB3 v1.2 — 68000 instruction decoder prototype");
 
 /*
- * Genesis2SB3 v1.1
+ * Genesis2SB3 v1.2
  *
- * Supported instructions (limited prototype):
+ * Supported instructions:
  *   NOP
  *   MOVEQ #imm,Dn
  *   BRA short-displacement
  *   BNE short-displacement
  *   TST.W / TST.L absolute-long for two modeled startup I/O reads
  *
- * This is an experimental CPU prototype, not a complete Genesis emulator.
- * Only the first 64 KiB of ROM is embedded. The two startup I/O reads at
- * $00A10008 and $00A1000C are modeled as zero. General memory mapping,
- * graphics, sound, interrupts, and controller input are not implemented.
+ * This is an experimental CPU prototype, not a complete Genesis
+ * emulator. Only the first 64 KiB of ROM is embedded. Two startup I/O
+ * reads at $00A10008 and $00A1000C are modeled as zero. General memory
+ * mapping, graphics, sound, interrupts, and controller input are absent.
  *
  * JSZip must load before this file.
  */
@@ -236,7 +236,7 @@ function analyzeGenesisROM(bytes) {
 }
 
 function printAnalysis(a) {
-    console.group("Genesis2SB3 v1.1 — ROM Analysis");
+    console.group("Genesis2SB3 v1.2 — ROM Analysis");
 
     [
         "filename",
@@ -281,7 +281,7 @@ function loadROM(file) {
     if (romSize) romSize.textContent = formatBytes(file.size);
 
     if (romStatus) {
-        romStatus.textContent = "ROM loaded. Ready for v1.1 analysis.";
+        romStatus.textContent = "ROM loaded. Ready for v1.2 analysis.";
     }
 
     show(romInfo);
@@ -297,7 +297,7 @@ function loadROM(file) {
     hide(result);
     hide(progressContainer);
 
-    setStatus("ROM loaded. Genesis2SB3 v1.1 is ready.");
+    setStatus("ROM loaded. Genesis2SB3 v1.2 is ready.");
     console.log("ROM ready:", file.name, formatBytes(file.size));
 }
 
@@ -439,7 +439,7 @@ function buildScratchProject(analysis, romBytes) {
     }
 
     function textLiteral(value) {
-        return [1, [10, String(value)]];
+        return [1, [10, String(value)];
     }
 
     function setInput(parentId, name, value, kind) {
@@ -536,7 +536,6 @@ function buildScratchProject(analysis, romBytes) {
         return compare("operator_lt", left, right);
     }
 
-    // Scratch does not have native >= or <= reporters.
     function greaterEqual(left, right) {
         var blockId = addBlock("operator_not");
         setInput(blockId, "OPERAND", less(left, right), "bool");
@@ -635,8 +634,8 @@ function buildScratchProject(analysis, romBytes) {
         );
     }
 
-    // Fetch an extension byte using Instruction PC (zero-based byte offset).
-    // Scratch lists are one-based, so add one to the ROM byte offset.
+    // Read a byte from Instruction PC + offset.
+    // Scratch list positions are one-based, ROM offsets are zero-based.
     function romByteAtInstructionOffset(offset) {
         return listItemReporter(
             math(
@@ -647,7 +646,6 @@ function buildScratchProject(analysis, romBytes) {
         );
     }
 
-    // The absolute-long extension is four bytes following the opcode.
     function readLongExtensionAtInstructionPC() {
         var byte0 = romByteAtInstructionOffset(2);
         var byte1 = romByteAtInstructionOffset(3);
@@ -673,7 +671,7 @@ function buildScratchProject(analysis, romBytes) {
         );
     }
 
-    /* Fetch the instruction using the PC as a zero-based byte offset. */
+    /* Fetch the instruction using PC as a zero-based byte offset. */
 
     var highIndex = math(
         "operator_add",
@@ -826,7 +824,7 @@ function buildScratchProject(analysis, romBytes) {
         branchSetPC
     ];
 
-    /* BNE short-displacement: branch when Zero Flag is clear. */
+    /* BNE short displacement */
 
     var bneSetImmediate = setVariable(
         "Immediate",
@@ -879,8 +877,7 @@ function buildScratchProject(analysis, romBytes) {
 
     /*
      * TST.W / TST.L absolute-long startup reads.
-     * This intentionally models only the first two I/O addresses seen
-     * in the Sonic 1 reset routine. Other addresses halt explicitly.
+     * Only the two observed addresses are modeled here.
      */
 
     var tstAddress = readLongExtensionAtInstructionPC();
@@ -897,8 +894,6 @@ function buildScratchProject(analysis, romBytes) {
     );
 
     function makeTstValidReadBody() {
-        // Build fresh Scratch blocks for each branch; reporter/command
-        // blocks must never be shared by two different parents.
         return [
             setVariable("Memory Value", 0),
             setVariable("Zero Flag", 1),
@@ -976,12 +971,24 @@ function buildScratchProject(analysis, romBytes) {
     var branchLowIsZero = equals(branchLowByte, 0);
     var branchHighMatches = equals(makeHighOpcodeByte(), 0x60);
 
-    // A zero short displacement uses an extension word, not supported here.
     var isShortBRA = andCondition(
         branchHighMatches,
         equals(branchLowIsZero, 0)
     );
 
+    var isShortBNE = andCondition(
+        equals(makeHighOpcodeByte(), 0x66),
+        greater(
+            math(
+                "operator_mod",
+                variableReporter("Opcode"),
+                256
+            ),
+            0
+        )
+    );
+
+    // Recognize the TST instruction family by its high byte.
     var isTST = equals(makeHighOpcodeByte(), 0x4A);
 
     var branchDispatch = ifElse(
@@ -989,23 +996,10 @@ function buildScratchProject(analysis, romBytes) {
         branchBody,
         [
             ifElse(
-                andCondition(
-                    equals(makeHighOpcodeByte(), 0x66),
-                    greater(
-                        math(
-                            "operator_mod",
-                            variableReporter("Opcode"),
-                            256
-                        ),
-                        0
-                    )
-                ),
+                isShortBNE,
                 bneBody,
                 [
                     ifElse(
-                        // Match the TST instruction family by its high byte.
-                        // The TST handler below still validates exact opcode
-                        // and address before treating the access as supported.
                         isTST,
                         tstBody,
                         unsupportedBody
@@ -1027,10 +1021,19 @@ function buildScratchProject(analysis, romBytes) {
         [moveqDispatch]
     );
 
-    var executeInstruction = chain([
-        fetchOpcode,
-        opcodeDispatch
-    ]);
+    /*
+     * IMPORTANT FIX:
+     *
+     * Do NOT do this:
+     *
+     * var executeInstruction = chain([fetchOpcode, opcodeDispatch]);
+     *
+     * The outer execution chain would overwrite fetchOpcode.next,
+     * disconnecting opcodeDispatch from the running Scratch script.
+     *
+     * Instead, fetchOpcode and opcodeDispatch are inserted separately
+     * into the execution sequence below.
+     */
 
     /* Validate ROM bounds before fetching. */
 
@@ -1068,10 +1071,11 @@ function buildScratchProject(analysis, romBytes) {
             setVariable("Instruction PC", variableReporter("PC")),
             setVariable("Supported", 0),
             changeVariable("Steps", 1),
-            executeInstruction,
 
-            // Fallback guard: if decoding failed to mark an instruction
-            // supported, stop and record the exact fault location.
+            // The opcode fetch and decoder must be separate entries here.
+            fetchOpcode,
+            opcodeDispatch,
+
             ifOnly(
                 andCondition(
                     equals(variableReporter("Supported"), 0),
@@ -1094,8 +1098,6 @@ function buildScratchProject(analysis, romBytes) {
                 ]
             ),
 
-            // Set the safety-limit message inside the loop so the message
-            // does not depend solely on blocks after the repeat block.
             ifOnly(
                 andCondition(
                     greaterEqual(
@@ -1171,7 +1173,6 @@ function buildScratchProject(analysis, romBytes) {
         initialization.push(setVariable(name, 0));
     });
 
-    // A7 is the 68000 stack pointer. A0-A6 begin at zero in this prototype.
     for (var a = 0; a < 7; a++) {
         initialization.push(setVariable("A" + a, 0));
     }
@@ -1292,7 +1293,7 @@ function buildScratchProject(analysis, romBytes) {
 
             costumes: [{
                 assetId: "ff3f2e0196df3c7d286c4c13e441b003",
-                name: "Genesis2SB3 v1.1 CPU",
+                name: "Genesis2SB3 v1.2 CPU",
                 bitmapResolution: 1,
                 md5ext: "ff3f2e0196df3c7d286c4c13e441b003.svg",
                 dataFormat: "svg",
@@ -1315,7 +1316,7 @@ function buildScratchProject(analysis, romBytes) {
         meta: {
             semver: "3.0.0",
             vm: "11.3.0",
-            agent: "Genesis2SB3 v1.1 68000 Subset Prototype"
+            agent: "Genesis2SB3 v1.2 68000 Subset Prototype"
         },
 
         _diagnosticSVG: svg
@@ -1343,7 +1344,7 @@ function createDiagnosticSVG(analysis, embeddedBytes) {
         '<rect width="480" height="360" fill="#202020"/>' +
         '<rect x="10" y="10" width="460" height="340" fill="#101010" stroke="#fff" stroke-width="2"/>' +
 
-        text(240, 36, "GENESIS2SB3 v1.1", "#ffffff", 24, "middle") +
+        text(240, 36, "GENESIS2SB3 v1.2", "#ffffff", 24, "middle") +
         text(240, 56, "68000 INSTRUCTION PROTOTYPE", "#aaaaaa", 11, "middle") +
 
         text(24, 88, "ROM TITLE", "#ffffff", 12) +
@@ -1361,10 +1362,10 @@ function createDiagnosticSVG(analysis, embeddedBytes) {
         '<line x1="22" y1="178" x2="458" y2="178" stroke="#444"/>' +
 
         text(240, 207, "SUPPORTED INSTRUCTIONS", "#ffffff", 15, "middle") +
-        text(36, 232, "NOP", "#55ff88", 13) +
+        text(36, 237, "NOP", "#55ff88", 14) +
         text(36, 252, "MOVEQ #imm,Dn", "#55ff88", 13) +
         text(36, 272, "BRA / BNE short", "#55ff88", 13) +
-        text(36, 292, "TST.W / TST.L (two modeled I/O reads)", "#55ff88", 12) +
+        text(36, 292, "TST.W / TST.L startup I/O reads", "#55ff88", 12) +
 
         text(240, 322, "Experimental CPU subset — not a full emulator", "#ffaa44", 11, "middle") +
         text(240, 338, "No Genesis graphics, sound, or general memory map", "#aaaaaa", 9, "middle") +
@@ -1406,7 +1407,8 @@ async function buildSB3() {
         currentAnalysis = analyzeGenesisROM(romBytes);
         printAnalysis(currentAnalysis);
 
-        console.group("Genesis2SB3 — ROM diagnostic near reset vector");
+        console.group("Genesis2SB3 v1.2 — ROM diagnostic near reset vector");
+
         var resetPC = currentAnalysis.resetVector;
         console.log("Reset PC:", resetPC);
         console.log("Reset PC hex:", hex(resetPC, 8));
@@ -1419,13 +1421,19 @@ async function buildSB3() {
 
             for (var offset = diagnosticStart; offset < diagnosticEnd; offset += 2) {
                 var highByte = romBytes[offset];
-                var lowByte = offset + 1 < romBytes.length ? romBytes[offset + 1] : 0;
+                var lowByte = offset + 1 < romBytes.length
+                    ? romBytes[offset + 1]
+                    : 0;
+
                 var instructionWord = (highByte << 8) | lowByte;
 
                 console.log(
                     hex(offset, 8),
-                    "bytes:", hex(highByte, 2), hex(lowByte, 2),
-                    "word:", hex(instructionWord, 4)
+                    "bytes:",
+                    hex(highByte, 2),
+                    hex(lowByte, 2),
+                    "word:",
+                    hex(instructionWord, 4)
                 );
             }
         }
@@ -1516,7 +1524,7 @@ async function buildSB3() {
 
                 var link = document.createElement("a");
                 link.href = currentDownloadURL;
-                link.download = "Genesis2SB3-v1.1-CPU-diagnostics.sb3";
+                link.download = "Genesis2SB3-v1.2-CPU-diagnostics.sb3";
 
                 document.body.appendChild(link);
                 link.click();
@@ -1528,23 +1536,24 @@ async function buildSB3() {
 
         if (resultText) {
             resultText.textContent =
-                "Genesis2SB3 v1.1 generated successfully. " +
+                "Genesis2SB3 v1.2 generated successfully. " +
                 "Import the SB3 into Scratch and click the green flag. " +
                 "The project attempts NOP, MOVEQ, short BRA/BNE, and " +
                 "TST.W/TST.L for two modeled startup I/O reads. " +
-                "Other instructions and memory addresses stop with diagnostics. " +
-                "The project embeds " + embeddedSize +
+                "Other instructions stop with diagnostics. " +
+                "The project embeds " +
+                embeddedSize +
                 " bytes of ROM data. It is not yet a playable emulator.";
         }
 
         show(result);
 
         setStatus(
-            "v1.1 SB3 generated. Import it into Scratch to test CPU diagnostics."
+            "v1.2 SB3 generated. Import it into Scratch to test CPU diagnostics."
         );
 
         console.log(
-            "Genesis2SB3 v1.1 generated.",
+            "Genesis2SB3 v1.2 generated.",
             "Reset vector:",
             hex(currentAnalysis.resetVector, 8),
             "Embedded ROM bytes:",
