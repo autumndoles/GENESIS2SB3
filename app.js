@@ -438,9 +438,9 @@ function buildScratchProject(analysis, romBytes) {
         return [1, [4, String(value)]];
     }
 
-    function textLiteral(value) {
-        return [1, [10, String(value)];
-    }
+function textLiteral(value) {
+    return [1, [10, String(value)]];
+}
 
     function setInput(parentId, name, value, kind) {
         if (typeof value === "number") {
