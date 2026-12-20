@@ -9,12 +9,12 @@ console.log("Genesis2SB3 v1.1 — 68000 instruction decoder prototype");
  *   MOVEQ #imm,Dn
  *   BRA short-displacement
  *   BNE short-displacement
- *   TST.W / TST.L absolute-long for two modeled Genesis I/O reads
+ *   TST.W / TST.L absolute-long for two modeled startup I/O reads
  *
- * This is an experimental CPU prototype, not a complete Genesis
- * emulator. Only the first 64 KiB of ROM is embedded. The I/O model is
- * deliberately limited to the two startup reads at $00A10008 and
- * $00A1000C; graphics, sound, interrupts, and controller input are absent.
+ * This is an experimental CPU prototype, not a complete Genesis emulator.
+ * Only the first 64 KiB of ROM is embedded. The two startup I/O reads at
+ * $00A10008 and $00A1000C are modeled as zero. General memory mapping,
+ * graphics, sound, interrupts, and controller input are not implemented.
  *
  * JSZip must load before this file.
  */
@@ -506,45 +506,6 @@ function buildScratchProject(analysis, romBytes) {
         return blockId;
     }
 
-    // ROM bytes are addressed with zero-based byte offsets by the CPU,
-    // while Scratch lists use one-based item positions. These helpers
-    // create a fresh reporter tree on every call (Scratch blocks cannot
-    // be shared by multiple parents).
-    function romByteAtInstructionOffset(offset) {
-        return listItemReporter(
-            math(
-                "operator_add",
-                variableReporter("Instruction PC"),
-                offset + 1
-            )
-        );
-    }
-
-    function readLongExtensionAtInstructionPC() {
-        var byte0 = romByteAtInstructionOffset(2);
-        var byte1 = romByteAtInstructionOffset(3);
-        var byte2 = romByteAtInstructionOffset(4);
-        var byte3 = romByteAtInstructionOffset(5);
-
-        var highWord = math(
-            "operator_add",
-            math("operator_multiply", byte0, 256),
-            byte1
-        );
-
-        var lowWord = math(
-            "operator_add",
-            math("operator_multiply", byte2, 256),
-            byte3
-        );
-
-        return math(
-            "operator_add",
-            math("operator_multiply", highWord, 65536),
-            lowWord
-        );
-    }
-
     function math(opcode, left, right) {
         var blockId = addBlock(opcode);
 
@@ -671,6 +632,44 @@ function buildScratchProject(analysis, romBytes) {
         return setVariable(
             "PC",
             math("operator_add", variableReporter("PC"), 6)
+        );
+    }
+
+    // Fetch an extension byte using Instruction PC (zero-based byte offset).
+    // Scratch lists are one-based, so add one to the ROM byte offset.
+    function romByteAtInstructionOffset(offset) {
+        return listItemReporter(
+            math(
+                "operator_add",
+                variableReporter("Instruction PC"),
+                offset + 1
+            )
+        );
+    }
+
+    // The absolute-long extension is four bytes following the opcode.
+    function readLongExtensionAtInstructionPC() {
+        var byte0 = romByteAtInstructionOffset(2);
+        var byte1 = romByteAtInstructionOffset(3);
+        var byte2 = romByteAtInstructionOffset(4);
+        var byte3 = romByteAtInstructionOffset(5);
+
+        var highWord = math(
+            "operator_add",
+            math("operator_multiply", byte0, 256),
+            byte1
+        );
+
+        var lowWord = math(
+            "operator_add",
+            math("operator_multiply", byte2, 256),
+            byte3
+        );
+
+        return math(
+            "operator_add",
+            math("operator_multiply", highWord, 65536),
+            lowWord
         );
     }
 
@@ -827,7 +826,7 @@ function buildScratchProject(analysis, romBytes) {
         branchSetPC
     ];
 
-    /* BNE short-displacement: branch when the Zero flag is clear. */
+    /* BNE short-displacement: branch when Zero Flag is clear. */
 
     var bneSetImmediate = setVariable(
         "Immediate",
@@ -879,11 +878,9 @@ function buildScratchProject(analysis, romBytes) {
     ];
 
     /*
-     * TST.W / TST.L absolute-long.
-     * Sonic 1 starts with TST.L $00A10008 and then TST.W $00A1000C.
-     * This prototype models those two startup I/O reads as zero. Other
-     * addresses deliberately stop with a specific diagnostic instead
-     * of pretending that a complete Genesis memory map exists.
+     * TST.W / TST.L absolute-long startup reads.
+     * This intentionally models only the first two I/O addresses seen
+     * in the Sonic 1 reset routine. Other addresses halt explicitly.
      */
 
     var tstAddress = readLongExtensionAtInstructionPC();
@@ -899,19 +896,19 @@ function buildScratchProject(analysis, romBytes) {
         equals(variableReporter("Opcode"), 0x4A79)
     );
 
-    var tstAddressIsModeled = addBlock("operator_or");
-    setInput(tstAddressIsModeled, "OPERAND1", tstAddressIsLongTarget, "bool");
-    setInput(tstAddressIsModeled, "OPERAND2", tstAddressIsWordTarget, "bool");
-
-    var tstValidReadBody = [
-        setVariable("Memory Value", 0),
-        setVariable("Zero Flag", 1),
-        setVariable("Negative Flag", 0),
-        setVariable("Overflow Flag", 0),
-        setVariable("Carry Flag", 0),
-        setVariable("Supported", 1),
-        setPCPlusSix()
-    ];
+    function makeTstValidReadBody() {
+        // Build fresh Scratch blocks for each branch; reporter/command
+        // blocks must never be shared by two different parents.
+        return [
+            setVariable("Memory Value", 0),
+            setVariable("Zero Flag", 1),
+            setVariable("Negative Flag", 0),
+            setVariable("Overflow Flag", 0),
+            setVariable("Carry Flag", 0),
+            setVariable("Supported", 1),
+            setPCPlusSix()
+        ];
+    }
 
     var tstInvalidReadBody = [
         setVariable("Fault PC", variableReporter("Instruction PC")),
@@ -926,9 +923,15 @@ function buildScratchProject(analysis, romBytes) {
     var tstBody = [
         setTstAddress,
         ifElse(
-            tstAddressIsModeled,
-            tstValidReadBody,
-            tstInvalidReadBody
+            tstAddressIsLongTarget,
+            makeTstValidReadBody(),
+            [
+                ifElse(
+                    tstAddressIsWordTarget,
+                    makeTstValidReadBody(),
+                    tstInvalidReadBody
+                )
+            ]
         )
     ];
 
@@ -979,12 +982,7 @@ function buildScratchProject(analysis, romBytes) {
         equals(branchLowIsZero, 0)
     );
 
-    function orTstOpcode() {
-        var reporter = addBlock("operator_or");
-        setInput(reporter, "OPERAND1", equals(variableReporter("Opcode"), 0x4AB9), "bool");
-        setInput(reporter, "OPERAND2", equals(variableReporter("Opcode"), 0x4A79), "bool");
-        return reporter;
-    }
+    var isTST = equals(makeHighOpcodeByte(), 0x4A);
 
     var branchDispatch = ifElse(
         isShortBRA,
@@ -1005,7 +1003,10 @@ function buildScratchProject(analysis, romBytes) {
                 bneBody,
                 [
                     ifElse(
-                        orTstOpcode(),
+                        // Match the TST instruction family by its high byte.
+                        // The TST handler below still validates exact opcode
+                        // and address before treating the access as supported.
+                        isTST,
                         tstBody,
                         unsupportedBody
                     )
@@ -1405,7 +1406,6 @@ async function buildSB3() {
         currentAnalysis = analyzeGenesisROM(romBytes);
         printAnalysis(currentAnalysis);
 
-        // Log the actual instruction words around the reset vector.
         console.group("Genesis2SB3 — ROM diagnostic near reset vector");
         var resetPC = currentAnalysis.resetVector;
         console.log("Reset PC:", resetPC);
@@ -1532,9 +1532,8 @@ async function buildSB3() {
                 "Import the SB3 into Scratch and click the green flag. " +
                 "The project attempts NOP, MOVEQ, short BRA/BNE, and " +
                 "TST.W/TST.L for two modeled startup I/O reads. " +
-                "Other memory addresses and instructions stop with diagnostics. " +
-                "The project embeds " +
-                embeddedSize +
+                "Other instructions and memory addresses stop with diagnostics. " +
+                "The project embeds " + embeddedSize +
                 " bytes of ROM data. It is not yet a playable emulator.";
         }
 
