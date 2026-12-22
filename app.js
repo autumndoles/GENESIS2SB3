@@ -1,6 +1,6 @@
 
 console.log("THE ONE PIECE IS REAL!!!-Whitebeard (Loaded)");
-console.log("Genesis2SB3 v1.6 — 68000 MOVE instruction expansion");
+console.log("Genesis2SB3 v1.7 — 68000 MOVE instruction expansion");
 
 var romInput = document.getElementById("romInput");
 var dropZone = document.getElementById("dropZone");
@@ -144,7 +144,7 @@ function analyzeGenesisROM(bytes) {
 }
 
 function printAnalysis(a) {
-    console.group("Genesis2SB3 v1.6 — ROM Analysis");
+    console.group("Genesis2SB3 v1.7 — ROM Analysis");
     ["filename", "fileSizeFormatted", "title", "consoleName", "copyright", "domesticTitle", "internationalTitle", "serialNumber"].forEach(function (key) {
         console.log(key + ":", a[key]);
     });
@@ -161,7 +161,7 @@ function loadROM(file) {
     currentAnalysis = null;
     if (romName) romName.textContent = file.name;
     if (romSize) romSize.textContent = formatBytes(file.size);
-    if (romStatus) romStatus.textContent = "ROM loaded. Ready for v1.6 analysis.";
+    if (romStatus) romStatus.textContent = "ROM loaded. Ready for v1.7 analysis.";
     show(romInfo);
     show(compileButton);
     if (compileButton) {
@@ -172,7 +172,7 @@ function loadROM(file) {
     }
     hide(result);
     hide(progressContainer);
-    setStatus("ROM loaded. Genesis2SB3 v1.6 is ready.");
+    setStatus("ROM loaded. Genesis2SB3 v1.7 is ready.");
     console.log("ROM ready:", file.name, formatBytes(file.size));
 }
 
@@ -242,17 +242,17 @@ function buildScratchProject(analysis, romBytes) {
 
     var variableIds = {};
     variableNames.forEach(function (name) {
-        variableIds[name] = "g2s16_var_" + name;
+        variableIds[name] = "g2s17_var_" + name;
     });
 
-    var romListId = "g2s16_rom_data";
+    var romListId = "g2s17_rom_data";
     var registers = ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"];
     var addressRegisters = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7"];
     var embeddedROM = Array.prototype.slice.call(romBytes, 0, ROM_EMBED_LIMIT).map(String);
 
     function newId() {
         blockCounter++;
-        return "g2s16_block_" + blockCounter;
+        return "g2s17_block_" + blockCounter;
     }
 
     function addBlock(opcode, inputs, fields, topLevel) {
@@ -527,35 +527,107 @@ function buildScratchProject(analysis, romBytes) {
         return fallback;
     }
 
-    function setMemoryAddressFromAddressRegister(selectorVariable, displacement) {
+    function setMemoryAddressFromAddressRegister(selectorVariable, addDisplacement) {
         var fallback = [];
         for (var n = 7; n >= 0; n--) {
-            var addressExpression = displacement
-                ? add(variableReporter("A" + n), variableReporter("Immediate"))
-                : variableReporter("A" + n);
+            var value = variableReporter("A" + n);
+            var result = addDisplacement
+                ? add(value, variableReporter("Immediate"))
+                : value;
             fallback = [ifElse(
                 equals(variableReporter(selectorVariable), n),
-                [setVariable("Memory Address", addressExpression)],
+                [setVariable("Memory Address", result)],
                 fallback
             )];
         }
         return fallback;
     }
 
-    var fetchHighByte = listItemReporter(add(variableReporter("PC"), 1));
-    var fetchLowByte = listItemReporter(add(variableReporter("PC"), 2));
-    var fetchOpcodeValue = add(multiply(fetchHighByte, 256), fetchLowByte);
-    var fetchOpcode = setVariable("Opcode", fetchOpcodeValue);
+    var variables = {};
+    variableNames.forEach(function (name) {
+        variables[variableIds[name]] = [name, 0];
+    });
+    var lists = {};
+    lists[romListId] = ["ROM Data (first 64 KiB)", embeddedROM];
 
-    var nopBody = [setVariable("Supported", 1), setPCPlusTwo()];
+    var monitors = variableNames.map(function (name, index) {
+        return {
+            id: variableIds[name],
+            mode: "default",
+            opcode: "data_variable",
+            params: { VARIABLE: variableIds[name] },
+            spriteName: null,
+            value: 0,
+            width: 0,
+            height: 0,
+            x: 5 + (index % 4) * 140,
+            y: 5 + Math.floor(index / 4) * 25,
+            visible: index < 20,
+            sliderMin: 0,
+            sliderMax: 100,
+            isDiscrete: true
+        };
+    });
 
-    var opcodeMinusBase = subtract(variableReporter("Opcode"), 0x7000);
-    var moveqRegister = floorReporter(divide(opcodeMinusBase, 512));
+    function resetCPU() {
+        var commands = [
+            setVariable("PC", analysis.resetVector),
+            setVariable("Opcode", 0),
+            setVariable("Immediate", 0),
+            setVariable("Register", 0),
+            setVariable("Register Mask", 0),
+            setVariable("Transfer Count", 0),
+            setVariable("Steps", 0),
+            setVariable("Halted", 0),
+            setVariable("Result", { literalText: "CPU running..." }),
+            setVariable("Instruction PC", 0),
+            setVariable("Fault PC", 0),
+            setVariable("Fault Opcode", 0),
+            setVariable("Supported", 0),
+            setVariable("Zero Flag", 0),
+            setVariable("Negative Flag", 0),
+            setVariable("Overflow Flag", 0),
+            setVariable("Carry Flag", 0),
+            setVariable("Memory Address", 0),
+            setVariable("Memory Value", 0),
+            setVariable("EA Mode", 0),
+            setVariable("EA Register", 0),
+            setVariable("Destination Mode", 0),
+            setVariable("Destination Register", 0),
+            setVariable("Operand Size", 0),
+            setVariable("Instruction Length", 0),
+            setVariable("Source Value", 0),
+            setVariable("Source Valid", 0),
+            setVariable("Source Is Memory", 0),
+            setVariable("Source PostIncrement", 0)
+        ];
+        registers.forEach(function (name) { commands.push(setVariable(name, 0)); });
+        addressRegisters.forEach(function (name) { commands.push(setVariable(name, 0)); });
+        commands.push(setVariable("A1", 0x00A11100));
+        commands.push(setVariable("A5", 0));
+        commands.push(setVariable("A7", analysis.initialStackPointer));
+        return commands;
+    }
+
+    var fetchOpcode = [
+        setVariable("Opcode", add(
+            multiply(listItemReporter(add(variableReporter("PC"), 1)), 256),
+            listItemReporter(add(variableReporter("PC"), 2))
+        ))
+    ];
+
+    var nopBody = [
+        setVariable("Supported", 1),
+        setPCPlusTwo()
+    ];
+
+    var moveqRegister = mod(floorReporter(divide(variableReporter("Opcode"), 9)), 8);
     var moveqImmediate = mod(variableReporter("Opcode"), 256);
     var moveqSignExtend = ifOnly(
         greater(variableReporter("Immediate"), 127),
         [setVariable("Immediate", subtract(variableReporter("Immediate"), 256))]
     );
+
     var moveqRegisterDispatch = [];
     for (var r = 7; r >= 0; r--) {
         moveqRegisterDispatch = [ifElse(
@@ -593,6 +665,21 @@ function buildScratchProject(analysis, romBytes) {
         bneSignExtend,
         ifElse(
             equals(variableReporter("Zero Flag"), 0),
+            [setVariable("PC", add(add(variableReporter("PC"), 2), variableReporter("Immediate")))],
+            [setPCPlusTwo()]
+        )
+    ];
+
+    var beqSignExtend = ifOnly(
+        greater(variableReporter("Immediate"), 127),
+        [setVariable("Immediate", subtract(variableReporter("Immediate"), 256))]
+    );
+    var beqBody = [
+        setVariable("Supported", 1),
+        setVariable("Immediate", mod(variableReporter("Opcode"), 256)),
+        beqSignExtend,
+        ifElse(
+            equals(variableReporter("Zero Flag"), 1),
             [setVariable("PC", add(add(variableReporter("PC"), 2), variableReporter("Immediate")))],
             [setPCPlusTwo()]
         )
@@ -1000,56 +1087,49 @@ function buildScratchProject(analysis, romBytes) {
             setVariable("Supported", 1),
             setVariable("Register", mod(variableReporter("Opcode"), 8)),
             setVariable("Immediate", mod(readWordExtensionAtInstructionPC(), 256)),
-            setVariable("Memory Value", 0),
-            setVariable("Source Value", 0),
-            setVariable("Instruction Length", 4)
+            setVariable("Memory Value", 0)
         ];
 
-        var captureFallback = [];
-        for (var n = 7; n >= 0; n--) {
-            captureFallback = [ifElse(
-                equals(variableReporter("Register"), n),
-                [setVariable("Memory Value", mod(variableReporter("D" + n), 256))],
-                captureFallback
-            )];
-        }
-        body.push(captureFallback[0]);
-
+        var originalLowByte = [];
+        var resultBits = [];
         for (var bit = 0; bit < 8; bit++) {
-            var bitPower = Math.pow(2, bit);
-            var registerBit = equals(
-                mod(floorReporter(divide(variableReporter("Memory Value"), bitPower)), 2),
-                1
-            );
-            var immediateBit = equals(
-                mod(floorReporter(divide(variableReporter("Immediate"), bitPower)), 2),
-                1
-            );
-            body.push(ifOnly(
-                andCondition(registerBit, immediateBit),
-                [changeVariable("Source Value", bitPower)]
+            var divisor = Math.pow(2, bit);
+            var originalBit = mod(floorReporter(divide(variableReporter("Memory Value"), divisor)), 2);
+            var immediateBit = mod(floorReporter(divide(variableReporter("Immediate"), divisor)), 2);
+            var bothSet = andCondition(equals(originalBit, 1), equals(immediateBit, 1));
+            resultBits.push(ifElse(
+                bothSet,
+                [changeVariable("Source Value", divisor)],
+                []
             ));
         }
 
-        var writeFallback = [];
-        for (var r = 7; r >= 0; r--) {
-            var merged = add(
-                subtract(variableReporter("D" + r), mod(variableReporter("D" + r), 256)),
-                variableReporter("Source Value")
-            );
-            writeFallback = [ifElse(
-                equals(variableReporter("Register"), r),
-                [setVariable("D" + r, merged)],
-                writeFallback
+        var registerDispatch = [];
+        for (var n = 7; n >= 0; n--) {
+            var bodyForRegister = [
+                setVariable("Memory Value", mod(variableReporter("D" + n), 256)),
+                setVariable("Source Value", 0)
+            ].concat(resultBits);
+            bodyForRegister.push(setVariable(
+                "D" + n,
+                add(
+                    subtract(variableReporter("D" + n), mod(variableReporter("D" + n), 256)),
+                    variableReporter("Source Value")
+                )
+            ));
+            bodyForRegister.push(setNumericFlag("Zero Flag", equals(variableReporter("Source Value"), 0)));
+            bodyForRegister.push(setNumericFlag("Negative Flag", greaterEqual(variableReporter("Source Value"), 128)));
+            bodyForRegister.push(setVariable("Overflow Flag", 0));
+            bodyForRegister.push(setVariable("Carry Flag", 0));
+            bodyForRegister.push(setPCPlusFour());
+
+            registerDispatch = [ifElse(
+                equals(variableReporter("Register"), n),
+                bodyForRegister,
+                registerDispatch
             )];
         }
-        body.push(writeFallback[0]);
-
-        body.push(setNumericFlag("Zero Flag", equals(variableReporter("Source Value"), 0)));
-        body.push(setNumericFlag("Negative Flag", greaterEqual(variableReporter("Source Value"), 128)));
-        body.push(setVariable("Overflow Flag", 0));
-        body.push(setVariable("Carry Flag", 0));
-        body.push(setVariable("PC", add(variableReporter("Instruction PC"), 4)));
+        body.push(registerDispatch[0]);
         return body;
     }
 
@@ -1075,6 +1155,11 @@ function buildScratchProject(analysis, romBytes) {
 
     var isShortBNE = andCondition(
         equals(makeHighOpcodeByte(), 0x66),
+        greater(mod(variableReporter("Opcode"), 256), 0)
+    );
+
+    var isShortBEQ = andCondition(
+        equals(makeHighOpcodeByte(), 0x67),
         greater(mod(variableReporter("Opcode"), 256), 0)
     );
 
@@ -1116,7 +1201,7 @@ function buildScratchProject(analysis, romBytes) {
     var branchDispatch = ifElse(
         isShortBRA,
         branchBody,
-        [ifElse(isShortBNE, bneBody, [otherInstructionDispatch])]
+        [ifElse(isShortBNE, bneBody, [ifElse(isShortBEQ, beqBody, [otherInstructionDispatch])])]
     );
 
     var moveqDispatch = ifElse(isMOVEQ, moveqBody, [branchDispatch]);
@@ -1157,120 +1242,23 @@ function buildScratchProject(analysis, romBytes) {
                     setVariable("Result", { literalText: "STOPPED: unsupported opcode. Check Fault PC and Fault Opcode." }),
                     setVariable("Halted", 1)
                 ]
-            ),
-            ifOnly(
-                andCondition(greaterEqual(variableReporter("Steps"), CPU_STEP_LIMIT), equals(variableReporter("Halted"), 0)),
-                [
-                    setVariable("Result", { literalText: "Stopped at the instruction safety limit." }),
-                    setVariable("Halted", 1)
-                ]
             )
         ],
         outOfRangeBody
     );
 
-    var executionGuard = ifOnly(equals(variableReporter("Halted"), 0), [executeIfValid]);
-    var repeat = addBlock("control_repeat", { TIMES: [1, [4, String(CPU_STEP_LIMIT)]] });
-    var repeatBody = chain([executionGuard], repeat);
-    blocks[repeat].inputs.SUBSTACK = [2, repeatBody];
+    var runLoop = addBlock("control_repeat_until");
+    setInput(runLoop, "CONDITION", orCondition(
+        equals(variableReporter("Halted"), 1),
+        greaterEqual(variableReporter("Steps"), CPU_STEP_LIMIT)
+    ), "bool");
+    setInput(runLoop, "TIMES", 100);
+    var loopBody = chain([executeIfValid], runLoop);
+    blocks[runLoop].inputs.SUBSTACK = [2, loopBody];
 
-    var initialPC = analysis.resetVector !== null ? analysis.resetVector : 0;
-    var initialSP = analysis.initialStackPointer !== null ? analysis.initialStackPointer : 0;
-    var initialization = [
-        setVariable("PC", initialPC),
-        setVariable("Opcode", 0),
-        setVariable("Immediate", 0),
-        setVariable("Register", 0),
-        setVariable("Register Mask", 0),
-        setVariable("Transfer Count", 0),
-        setVariable("Steps", 0),
-        setVariable("Halted", 0),
-        setVariable("Instruction PC", initialPC),
-        setVariable("Fault PC", 0),
-        setVariable("Fault Opcode", 0),
-        setVariable("Supported", 0),
-        setVariable("Zero Flag", 0),
-        setVariable("Negative Flag", 0),
-        setVariable("Overflow Flag", 0),
-        setVariable("Carry Flag", 0),
-        setVariable("Memory Address", 0),
-        setVariable("Memory Value", 0),
-        setVariable("EA Mode", 0),
-        setVariable("EA Register", 0),
-        setVariable("Destination Mode", 0),
-        setVariable("Destination Register", 0),
-        setVariable("Operand Size", 0),
-        setVariable("Instruction Length", 2),
-        setVariable("Source Value", 0),
-        setVariable("Source Valid", 0),
-        setVariable("Source Is Memory", 0),
-        setVariable("Source PostIncrement", 0),
-        setVariable("Result", { literalText: "CPU running..." })
-    ];
-
-    registers.forEach(function (name) { initialization.push(setVariable(name, 0)); });
-    for (var a = 0; a < 7; a++) initialization.push(setVariable("A" + a, 0));
-    initialization.push(setVariable("A7", initialSP));
-    initialization.push(repeat);
-
-    var limitCheck = ifOnly(
-        equals(variableReporter("Halted"), 0),
-        [setVariable("Result", { literalText: "Stopped at the instruction safety limit." })]
-    );
-
-    var sayResult = addBlock("looks_sayforsecs");
-    setInput(sayResult, "MESSAGE", variableReporter("Result"), "text");
-    setLiteral(sayResult, "SECS", 8);
-
-    var hat = addBlock("event_whenflagclicked", {}, {}, true);
-    var script = initialization.concat([limitCheck, sayResult]);
-    chain(script, hat);
-    blocks[hat].next = script[0];
-    blocks[script[0]].parent = hat;
-
-    var variables = {};
-    variableNames.forEach(function (name) {
-        var value = 0;
-        if (name === "PC") value = initialPC;
-        if (name === "A7") value = initialSP;
-        if (name === "Result") value = "Ready. Click the green flag.";
-        variables[variableIds[name]] = [name, value];
-    });
-
-    var lists = {};
-    lists[romListId] = ["ROM Data (first 64 KiB)", embeddedROM];
-
-    var monitorNames = [
-        "PC", "Opcode", "Immediate", "Register", "Register Mask", "Transfer Count",
-        "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7",
-        "A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7",
-        "Steps", "Halted", "Instruction PC", "Fault PC", "Fault Opcode", "Supported",
-        "Zero Flag", "Negative Flag", "Overflow Flag", "Carry Flag",
-        "Memory Address", "Memory Value", "EA Mode", "EA Register",
-        "Destination Mode", "Destination Register", "Operand Size", "Instruction Length",
-        "Source Value", "Source Valid", "Result"
-    ];
-
-    var monitors = [];
-    monitorNames.forEach(function (name, index) {
-        var isResult = name === "Result";
-        monitors.push({
-            id: variableIds[name],
-            mode: "default",
-            opcode: "data_variable",
-            params: { VARIABLE: name },
-            spriteName: null,
-            value: isResult ? "Ready. Click the green flag." : (name === "PC" ? initialPC : 0),
-            width: isResult ? 360 : 110,
-            height: 24,
-            x: 5,
-            y: 5 + index * 26,
-            visible: true,
-            sliderMin: 0,
-            sliderMax: 100,
-            isDiscrete: true
-        });
-    });
+    var startBody = resetCPU().concat([runLoop]);
+    var startHat = addBlock("event_whenflagclicked", {}, {}, true);
+    chain(startBody, startHat);
 
     var svg = createDiagnosticSVG(analysis, embeddedROM.length);
 
@@ -1286,7 +1274,7 @@ function buildScratchProject(analysis, romBytes) {
             currentCostume: 0,
             costumes: [{
                 assetId: "ff3f2e0196df3c7d286c4c13e441b003",
-                name: "Genesis2SB3 v1.6 CPU",
+                name: "Genesis2SB3 v1.7 CPU",
                 bitmapResolution: 1,
                 md5ext: "ff3f2e0196df3c7d286c4c13e441b003.svg",
                 dataFormat: "svg",
@@ -1306,7 +1294,7 @@ function buildScratchProject(analysis, romBytes) {
         meta: {
             semver: "3.0.0",
             vm: "11.3.0",
-            agent: "Genesis2SB3 v1.6 68000 MOVE Subset Prototype"
+            agent: "Genesis2SB3 v1.7 68000 MOVE and branch Subset Prototype"
         },
         _diagnosticSVG: svg
     };
@@ -1322,8 +1310,8 @@ function createDiagnosticSVG(analysis, embeddedBytes) {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360">' +
         '<rect width="480" height="360" fill="#202020"/>' +
         '<rect x="10" y="10" width="460" height="340" fill="#101010" stroke="#fff" stroke-width="2"/>' +
-        text(240, 36, "GENESIS2SB3 v1.6", "#ffffff", 24, "middle") +
-        text(240, 56, "68000 MOVE INSTRUCTION EXPANSION", "#aaaaaa", 11, "middle") +
+        text(240, 36, "GENESIS2SB3 v1.7", "#ffffff", 24, "middle") +
+        text(240, 56, "68000 MOVE AND BRANCH EXPANSION", "#aaaaaa", 11, "middle") +
         text(24, 88, "ROM TITLE", "#ffffff", 12) +
         text(456, 88, title, "#55ff88", 12, "end") +
         text(24, 112, "ROM SIZE", "#ffffff", 12) +
@@ -1334,11 +1322,11 @@ function createDiagnosticSVG(analysis, embeddedBytes) {
         text(456, 160, formatBytes(embeddedBytes), "#55ff88", 12, "end") +
         '<line x1="22" y1="178" x2="458" y2="178" stroke="#444"/>' +
         text(240, 207, "SUPPORTED INSTRUCTIONS", "#ffffff", 15, "middle") +
-        text(36, 232, "NOP / MOVEQ / BRA / BNE", "#55ff88", 12) +
+        text(36, 232, "NOP / MOVEQ / BRA / BNE / BEQ", "#55ff88", 12) +
         text(36, 252, "TST / LEA / MOVEM startup subset", "#55ff88", 12) +
         text(36, 272, "MOVE.B / MOVE.W / MOVE.L to Dn", "#55ff88", 12) +
         text(36, 292, "MOVEA.W / MOVEA.L to An", "#55ff88", 12) +
-        text(36, 312, "ANDI.B #imm,Dn + numeric CPU flags", "#55ff88", 12) +
+        text(36, 312, "ANDI.B #imm,Dn + BEQ.S branch support", "#55ff88", 12) +
         text(240, 332, "Experimental CPU subset — not a full emulator", "#ffaa44", 11, "middle") +
         text(240, 346, "No general memory writes, graphics, or sound", "#aaaaaa", 9, "middle") +
         "</svg>";
@@ -1367,7 +1355,7 @@ async function buildSB3() {
         currentAnalysis = analyzeGenesisROM(romBytes);
         printAnalysis(currentAnalysis);
 
-        console.group("Genesis2SB3 v1.6 — ROM diagnostic near reset vector");
+        console.group("Genesis2SB3 v1.7 — ROM diagnostic near reset vector");
         var resetPC = currentAnalysis.resetVector;
         console.log("Reset PC:", resetPC, "hex:", hex(resetPC, 8));
         if (resetPC !== null && resetPC >= 0 && resetPC < romBytes.length) {
@@ -1425,7 +1413,7 @@ async function buildSB3() {
                 if (!currentDownloadURL) return;
                 var link = document.createElement("a");
                 link.href = currentDownloadURL;
-                link.download = "Genesis2SB3-v1.6-CPU-diagnostics.sb3";
+                link.download = "Genesis2SB3-v1.7-CPU-diagnostics.sb3";
                 document.body.appendChild(link);
                 link.click();
                 link.remove();
@@ -1435,14 +1423,14 @@ async function buildSB3() {
         setProgress(100, "Scratch CPU prototype generated.");
         if (resultText) {
             resultText.textContent =
-                "Genesis2SB3 v1.6 generated successfully. Import the SB3 into Scratch and click the green flag. " +
-                "It supports the tested startup subset, MOVE.B/W/L, MOVEA.W/L, and ANDI.B #imm,Dn. " +
+                "Genesis2SB3 v1.7 generated successfully. Import the SB3 into Scratch and click the green flag. " +
+                "It supports the tested startup subset, MOVE.B/W/L, MOVEA.W/L, ANDI.B, and BEQ.S. " +
                 "General memory destinations and full Genesis hardware are not implemented. Embedded ROM bytes: " + embeddedSize + ".";
         }
         show(result);
-        setStatus("v1.6 SB3 generated. Import it into Scratch to test CPU diagnostics.");
+        setStatus("v1.7 SB3 generated. Import it into Scratch to test CPU diagnostics.");
         console.log(
-            "Genesis2SB3 v1.6 generated.",
+            "Genesis2SB3 v1.7 generated.",
             "Reset vector:", hex(currentAnalysis.resetVector, 8),
             "Embedded ROM bytes:", embeddedSize,
             "Generated Scratch blocks:", Object.keys(project.targets[0].blocks).length
